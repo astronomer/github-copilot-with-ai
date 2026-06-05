@@ -1,0 +1,138 @@
+# Main CI workflow for the Astro project.
+# The jobs are intentionally separated so each quality gate is easy to explain:
+# general linting, Airflow-specific linting, DAG policy tests, Runtime tests,
+# and Copilot/Astronomer agent setup checks.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# CI only needs read access by default. The Copilot review job requests
+# pull-requests:write at the job level because it requests a PR review.
+permissions:
+  contents: read
+
+jobs:
+  ruff:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      # General Python linting for DAGs, tests, Astro's generated parse check,
+      # and the Otto review helper scripts.
+      - name: Run general Ruff checks
+        run: uvx ruff check dags tests .astro .github/otto-review/scripts
+
+      # Airflow-specific Ruff rules are run separately so the CI output clearly
+      # distinguishes Python linting from Airflow DAG authoring checks.
+      - name: Run Airflow-specific Ruff checks
+        run: uvx ruff check --select AIR dags
+
+  static-dag-policy-tests:
+    name: Static DAG policy pytests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: python -m pip install pytest
+
+      # These checks come from Astronomer's best_practices_pytests suite.
+      # They use static analysis, so they do not need Airflow installed and can
+      # fail quickly before the containerized Runtime test runs.
+      - name: Run static best-practice tests
+        run: |
+          pytest -q \
+            tests/test_duplicate_dag_ids.py \
+            tests/test_no_globals_injection.py \
+            tests/test_no_hardcoded_secrets.py \
+            tests/test_no_metadata_db_access.py \
+            tests/test_no_nested_loops.py \
+            tests/test_no_subdags.py \
+            tests/test_no_top_level_execution.py \
+            tests/test_non_deterministic_dag_ids.py \
+            tests/test_sensor_modes.py \
+            tests/test_static_start_date.py
+
+  astro-runtime-pytests:
+    name: Astro Runtime pytests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build Astro Runtime image
+        run: docker build -t astro-dag-tests .
+
+      # The full pytest suite runs inside the project Runtime image so DagBag
+      # tests use the same Airflow version and provider set as the project.
+      - name: Run DAG pytests in Astro Runtime
+        run: |
+          docker run --rm \
+            -v "$PWD":/usr/local/airflow \
+            -w /usr/local/airflow \
+            astro-dag-tests \
+            bash -lc "python -m pip install pytest && pytest -q tests"
+
+  astronomer-agents:
+    name: Verify Copilot/Astronomer agent setup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      # This verifies that Copilot has the Astronomer Airflow skills and prompt
+      # files expected by the repository's AI-assisted review workflow.
+      - name: Verify Astronomer Airflow skills are installed
+        run: |
+          test -f .agents/skills/airflow/SKILL.md
+          test -f .agents/skills/authoring-dags/SKILL.md
+          test -f .agents/skills/testing-dags/SKILL.md
+          test -f .agents/skills/debugging-dags/SKILL.md
+          test -f .github/copilot-instructions.md
+          test -f .github/prompts/astronomer-airflow-review.prompt.md
+
+      - name: Summarize Copilot review setup
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## Astronomer agents review setup
+
+          This repository includes Astronomer's Airflow skills for GitHub Copilot in `.agents/skills/`.
+
+          For PR reviews, ask Copilot to run the prompt in `.github/prompts/astronomer-airflow-review.prompt.md` so it reviews DAG changes using Astronomer's Airflow authoring, testing, and debugging guidance.
+          EOF
+
+  copilot-review:
+    name: Request Copilot review
+    needs: astronomer-agents
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # Requests GitHub Copilot's native PR review. If Copilot review is not
+      # enabled for the repository or organization, keep CI passing and surface
+      # the setup issue as a warning.
+      - name: Request GitHub Copilot review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/requested_reviewers" \
+            -f reviewers[]=copilot-pull-request-reviewer; then
+            echo "Requested GitHub Copilot review for PR #${PR_NUMBER}."
+          else
+            echo "::warning::Could not request GitHub Copilot review. Confirm that Copilot code review is enabled for this repository and organization."
+          fi

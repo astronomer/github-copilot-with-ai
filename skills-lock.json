@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "skills": {
+    "airflow": {
+      "source": "astronomer/agents",
+      "sourceType": "github",
+      "skillPath": "skills/airflow/SKILL.md",
+      "computedHash": "9b743bf4362b87d2db2dbfc61638947e790902befb750b2809cf82135b2654ea"
+    },
+    "authoring-dags": {
+      "source": "astronomer/agents",
+      "sourceType": "github",
+      "skillPath": "skills/authoring-dags/SKILL.md",
+      "computedHash": "5902b827f473d68f2c3692886ce5eae44347fd51c9a1e56f8972cf992e120394"
+    },
+    "debugging-dags": {
+      "source": "astronomer/agents",
+      "sourceType": "github",
+      "skillPath": "skills/debugging-dags/SKILL.md",
+      "computedHash": "18514c8f5aeed078b8bc2d55a22f8085870c99001e20cd4823d1cab22d50cfca"
+    },
+    "testing-dags": {
+      "source": "astronomer/agents",
+      "sourceType": "github",
+      "skillPath": "skills/testing-dags/SKILL.md",
+      "computedHash": "f5e662a5aa8648b4c1d4d400a8713d6cbe0c44a10187da256b94c87739e30dd7"
+    }
+  }
+}
