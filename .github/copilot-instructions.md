@@ -10,3 +10,5 @@ When reviewing or generating code in this repository:
 - Prefer deterministic, idempotent task behavior based on Airflow run context instead of wall-clock time.
 - For Python task logic, prefer TaskFlow `@task` functions unless an operator's configuration surface is needed.
 - Before approving DAG changes, check whether the relevant Ruff checks and DAG best-practice pytests should catch the pattern.
+
+The skills in `.agents/skills/` are guidance you read as context. The `af` CLI commands they show are for operating a live Airflow instance and are optional — they are not required for you to apply this guidance, and nothing in this repository depends on Astronomer's Otto agent.
