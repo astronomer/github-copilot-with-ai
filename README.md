@@ -8,7 +8,7 @@ The project starts from a blank [`astro dev init`](https://www.astronomer.io/doc
 2. Use Astronomer's [`best_practices_pytests`](https://github.com/astronomer/best_practices_pytests) suite to validate DAG authoring patterns.
 3. Request GitHub Copilot's native PR review from CI.
 4. Install [Astronomer's agent skills](https://github.com/astronomer/agents) so GitHub Copilot has Airflow-aware review guidance.
-5. Run [Otto](https://astronomer.io/otto) as an automated pull request reviewer.
+5. Run [Otto](https://astronomer.io/otto) as an automated pull request reviewer, using Astronomer's official [Otto review GitHub Action](https://github.com/astronomer/otto-review-action).
 
 The first two are **deterministic**: they pass or fail the same way every time and need no AI service. The last three are **AI-assisted**. Of those, the first two (Copilot's native review and the agent skills) need only GitHub Copilot, while Otto additionally requires an Astronomer account (see the next section).
 
@@ -43,10 +43,9 @@ It answers questions like:
 | `tests/` | [Pytest](https://docs.pytest.org/) checks, including Astronomer's [`best_practices_pytests`](https://github.com/astronomer/best_practices_pytests). |
 | `.agents/skills/` | [Astronomer agent skills](https://github.com/astronomer/agents) installed for GitHub Copilot (DAG authoring, testing, debugging, and general Airflow guidance). |
 | `.github/workflows/ci.yml` | Main [GitHub Actions](https://docs.github.com/en/actions) CI workflow for Ruff, pytests, Copilot review requests, and Copilot/agent setup checks. |
-| `.github/workflows/otto-review.yml` | [Otto](https://astronomer.io/otto)-powered pull request review workflow. |
+| `.github/workflows/otto-review.yml` | [Otto](https://astronomer.io/otto)-powered pull request review workflow. It calls Astronomer's official [Otto review GitHub Action](https://github.com/astronomer/otto-review-action). |
 | `.github/copilot-instructions.md` | Repository instructions that GitHub Copilot loads automatically. |
 | `.github/prompts/astronomer-airflow-review.prompt.md` | A reusable prompt for asking Copilot to review Airflow changes using the Astronomer skills. |
-| `.github/otto-review/scripts/` | Helper scripts used by the Otto PR review workflow. |
 | `skills-lock.json` | Manifest recording which Astronomer skills are installed and where they came from (see [Understanding the AI Pieces](#understanding-the-ai-pieces)). |
 | `Dockerfile` | [Astro Runtime](https://www.astronomer.io/docs/astro/runtime-image-architecture) image used for local development and CI DAG tests. |
 | `requirements.txt` | Python dependencies for the Astro project. |
@@ -108,11 +107,11 @@ The main CI workflow is `.github/workflows/ci.yml`. It runs on pull requests and
 The `Ruff` job intentionally runs two separate commands:
 
 ```bash
-uvx ruff check dags tests .astro .github/otto-review/scripts
+uvx ruff check dags tests .astro
 uvx ruff check --select AIR dags
 ```
 
-The first command runs [Ruff](https://docs.astral.sh/ruff/)'s general Python linting rules across DAGs, tests, Astro-generated parse checks, and Otto review helper scripts.
+The first command runs [Ruff](https://docs.astral.sh/ruff/)'s general Python linting rules across DAGs, tests, and Astro-generated parse checks.
 
 The second command runs Ruff's Airflow-specific [`AIR` rules](https://docs.astral.sh/ruff/rules/#airflow-air) against `dags/`. Keeping this as a separate command makes the distinction clear: normal Python quality checks and Airflow-aware DAG checks are related, but not the same thing.
 
@@ -187,19 +186,47 @@ That prompt tells Copilot to review the PR using Astronomer's Airflow authoring,
 
 ## Otto Pull Request Review
 
-The separate workflow `.github/workflows/otto-review.yml` runs [Otto](https://astronomer.io/otto) as an automated PR reviewer.
+The separate workflow `.github/workflows/otto-review.yml` runs [Otto](https://astronomer.io/otto) as an automated PR reviewer using Astronomer's official [Otto review GitHub Action](https://github.com/astronomer/otto-review-action) (see the [Otto code review docs](https://www.astronomer.io/docs/astro/otto-code-review)).
 
-On eligible pull requests, the workflow:
+Earlier versions of this project drove Otto with a set of hand-written shell and Python scripts under `.github/otto-review/scripts/`. That is no longer necessary: the official action bundles all of that logic, so the entire workflow is now a single step:
 
-1. Checks out the PR code.
-2. Installs the [Astro CLI](https://www.astronomer.io/docs/astro/cli/overview).
-3. Confirms the Astro CLI includes Otto with `--persona` support.
-4. Gathers PR metadata, diff, and existing conversation context.
-5. Builds a focused review prompt.
-6. Runs [`astro otto`](https://astronomer.io/otto) with `--persona reviewer`.
-7. Posts Otto's review back to the pull request.
+```yaml
+name: Otto PR Review
 
-The workflow intentionally skips draft PRs and PRs from forks. Forked PRs cannot safely access repository secrets.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Otto Review
+        uses: astronomer/otto-review-action@v0.2.0
+        with:
+          astro-api-token: ${{ secrets.ASTRO_API_TOKEN }}
+          astro-organization: ${{ secrets.ASTRO_ORGANIZATION }}
+```
+
+On eligible pull requests, the action:
+
+1. Checks out the PR code with full history.
+2. Installs the [Astro CLI](https://www.astronomer.io/docs/astro/cli/overview) and verifies it bundles Otto with the `reviewer` persona.
+3. Gathers PR metadata, the base..head diff, and the existing conversation context.
+4. Runs [`astro otto`](https://astronomer.io/otto) with `--persona reviewer`.
+5. Posts Otto's review back to the pull request: a sticky summary comment, inline comments with commit suggestions where a fix is available, and a merge-gating verdict of `approve`, `comment`, or `request_changes`.
+
+On re-runs (each push), the action edits its existing comments in place rather than re-posting duplicates.
+
+The version committed here adds a few production-friendly guards around that single step — it skips draft PRs and PRs from forks (forked PRs cannot safely access repository secrets), sets a `concurrency` group so a rapid series of pushes does not review outdated commits, and applies a job timeout.
+
+### Optional inputs
+
+The action accepts optional inputs under `with:` to tune its behavior, including `model` (override the model), `allowed-tools` (customize the read-only tool allowlist), `max-diff-lines` (truncate large diffs, default `50000`), `dry-run` (post comments without a merge-gating verdict), and `resolve-token` (a PAT/App token so Otto can resolve review threads it considers addressed). See the [action's input documentation](https://github.com/astronomer/otto-review-action#inputs) for the full list.
 
 ### Required GitHub Secrets
 
