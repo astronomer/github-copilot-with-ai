@@ -21,10 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # General Python linting for DAGs, tests, Astro's generated parse check,
-      # and the Otto review helper scripts.
+      # General Python linting for DAGs, tests, and Astro's generated parse check.
       - name: Run general Ruff checks
-        run: uvx ruff check dags tests .astro .github/otto-review/scripts
+        run: uvx ruff check dags tests .astro
 
       # Airflow-specific Ruff rules are run separately so the CI output clearly
       # distinguishes Python linting from Airflow DAG authoring checks.

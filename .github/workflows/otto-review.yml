@@ -1,6 +1,14 @@
 # Automated PR review with Otto.
 # This workflow is separate from CI because it needs Astronomer credentials for
 # Otto and pull-requests:write permission to post the review result.
+#
+# The review is powered by Astronomer's official Otto GitHub Action
+# (astronomer/otto-review-action). The action checks out the PR, installs the
+# Astro CLI, verifies Otto ships the `reviewer` persona, gathers the PR diff and
+# conversation, runs `astro otto --persona reviewer`, and posts the review back
+# to the pull request (a sticky summary, inline comments, and a merge-gating
+# verdict). On re-runs it edits its existing comments in place instead of
+# re-posting.
 name: Otto PR Review
 
 on:
@@ -25,65 +33,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      OTTO_REVIEW_DIR: /tmp/otto-review
-      ASTRO_API_TOKEN: ${{ secrets.ASTRO_API_TOKEN }}
-      ASTRO_DOMAIN: astronomer.io
-      ASTRO_ORGANIZATION: ${{ secrets.ASTRO_ORGANIZATION }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Otto Review
+        uses: astronomer/otto-review-action@v0.2.0
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-
-      - name: Install Astro CLI
-        id: install
-        uses: astronomer/setup-astro-cli@v0.0.1
-
-      # Fail early if the installed Astro CLI does not include Otto reviewer support.
-      - name: Verify Otto is bundled with persona support
-        env:
-          CLI_PATH: ${{ steps.install.outputs.cli-path }}
-          CLI_VERSION: ${{ steps.install.outputs.cli-version }}
-        run: |
-          if ! "$CLI_PATH" otto --help 2>&1 | grep -q -- '--persona'; then
-            echo "::error::Astro CLI ${CLI_VERSION} does not bundle Otto with --persona support. Requires Astro CLI >= 1.42.0 with a recent Otto build."
-            exit 1
-          fi
-          echo "Astro CLI ${CLI_VERSION} bundles Otto with persona support."
-
-      # Gather the PR diff and prior conversation into files that Otto can read.
-      - name: Gather PR context
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MAX_DIFF_LINES: "50000"
-          MAX_CONVERSATION_LINES: "2000"
-        run: bash .github/otto-review/scripts/gather-context.sh
-
-      - name: Build prompt
-        run: bash .github/otto-review/scripts/build-prompt.sh
-
-      # Otto receives PR context and Astronomer auth, but not the GitHub token.
-      # Posting the review happens in the next step.
-      - name: Run Otto review
-        env:
-          ASTRO_CLI_PATH: ${{ steps.install.outputs.cli-path }}
-          ACTION_PATH: ${{ github.workspace }}/.github/otto-review
-          OTTO_X_ASTRO_CLIENT_IDENTIFIER: otto-pr-review
-          OTTO_X_ASTRO_CLIENT_VERSION: ${{ github.sha }}
-          OTTO_X_ASTRO_CLIENT_LLM_SESSION_ID: ${{ github.run_id }}
-          OTTO_X_ASTRO_CLIENT_LLM_PROMPT_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-        run: bash .github/otto-review/scripts/run-otto.sh
-
-      - name: Post review
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          RESULT_FILE: ${{ env.OTTO_REVIEW_DIR }}/otto-result.json
-          ACTION_PATH: ${{ github.workspace }}/.github/otto-review
-        run: bash .github/otto-review/scripts/post-review.sh
+          astro-api-token: ${{ secrets.ASTRO_API_TOKEN }}
+          astro-organization: ${{ secrets.ASTRO_ORGANIZATION }}
